@@ -1,3 +1,4 @@
+mod export;
 mod helpers;
 use anyhow as ah;
 use core::fmt;
@@ -457,10 +458,17 @@ impl<'a> PointerAnalysis<'a> {
 
 fn main() -> ah::Result<()> {
     // get file & parse llvm module object from .ll or .bc file
+    // usage: <.ll|.bc file> [--json <output file>]
     let args = std::env::args().collect_vec();
-    if args.len() != 2 {
-        return Err(ah::anyhow!("usage: cargo run -- <.ll|.bc filename>"));
-    }
+    let json_output = match args.len() {
+        2 => None,
+        4 if args[2] == "--json" => Some(args[3].clone()),
+        _ => {
+            return Err(ah::anyhow!(
+                "usage: cargo run -- <.ll|.bc filename> [--json <output file>]"
+            ));
+        }
+    };
 
     let module = if args[1].ends_with(".bc") {
         llvm_ir::Module::from_bc_path(&args[1])
@@ -515,7 +523,13 @@ fn main() -> ah::Result<()> {
         &global_memory_objects,
     );
     points_to_graph.build_graph()?;
-    println!("{points_to_graph:#?}");
+    match json_output {
+        Some(path) => std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&points_to_graph.to_json())?,
+        )?,
+        None => println!("{points_to_graph:#?}"),
+    }
 
     // let dummy_str = "dummy".to_string();
     // let x = points_to_graph.graph.get(&&Variable::LocalVariable(
