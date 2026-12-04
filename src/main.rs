@@ -401,6 +401,25 @@ impl<'a> PointerAnalysis<'a> {
                             }
                         }
                     }
+                    llvm_ir::Instruction::Select(select) => {
+                        // if let llvm_ir::PointerType {..} = select.true_value.t
+
+                        let operands = [&select.true_value, &select.false_value];
+                        for operand in operands {
+                            if let Some(operand_var) = helpers::variable_from_operand(operand, f)
+                                && let Some(operand_var_pts_to_set) = self
+                                    .graph
+                                    .get(&operand_var)
+                                    .map(|s| s.iter().cloned().collect_vec())
+                            {
+                                let dest_pts_to_set = self.query_local_mut(f, &select.dest);
+                                let orig_len = dest_pts_to_set.len();
+                                dest_pts_to_set.extend(operand_var_pts_to_set);
+                                let new_len = dest_pts_to_set.len();
+                                changed |= new_len > orig_len;
+                            }
+                        }
+                    }
                     llvm_ir::Instruction::Load(load) => {
                         // obviously the operand we're loading from is a pointer, so we expect
                         // it to have a points-to set (or maybe it's currently unmapped but will
