@@ -663,8 +663,34 @@ impl<'a> PointerAnalysis<'a> {
                         }
                     }
                 }
-                llvm_ir::Instruction::Load(ld) => {}
-                llvm_ir::Instruction::Store(st) => (),
+                llvm_ir::Instruction::Load(ld) => {
+                    if let Some(operand_var) = helpers::variable_from_operand(&ld.address, f)
+                        && let Some(operand_var_pts_to_set) = self
+                            .graph
+                            .get(&operand_var)
+                            .map(|s| s.iter().cloned().collect_vec())
+                    {
+                        privs
+                            .entry(&f.name)
+                            .or_insert(Privileges::new())
+                            .can_read
+                            .extend(operand_var_pts_to_set);
+                    }
+                }
+                llvm_ir::Instruction::Store(st) => {
+                    if let Some(operand_var) = helpers::variable_from_operand(&st.address, f)
+                        && let Some(operand_var_pts_to_set) = self
+                            .graph
+                            .get(&operand_var)
+                            .map(|s| s.iter().cloned().collect_vec())
+                    {
+                        privs
+                            .entry(&f.name)
+                            .or_insert(Privileges::new())
+                            .can_read
+                            .extend(operand_var_pts_to_set);
+                    }
+                }
                 _ => (),
             }
         }
@@ -733,18 +759,29 @@ fn main() -> ah::Result<()> {
         &global_memory_objects,
     );
     points_to_graph.build_graph()?;
-    // println!("{points_to_graph:#?}");
+    println!("{points_to_graph:#?}");
 
-    let privs = points_to_graph.build_protect_privileges()?;
+    if false {
+        let privs = points_to_graph.build_protect_privileges()?;
+        for (f, privs) in privs {
+            println!("{f}");
+            println!("    can_call:");
+            privs
+                .can_call
+                .iter()
+                .for_each(|callee| println!("        - {callee}"));
 
-    for (f, privs) in privs {
-        println!("{f}");
-
-        println!("    can_call:");
-        privs
-            .can_call
-            .iter()
-            .for_each(|callee| println!("        - {callee}"))
+            println!("    can_read:");
+            privs
+                .can_read
+                .iter()
+                .for_each(|obj| println!("        - {obj:?}"));
+            println!("    can_write:");
+            privs
+                .can_read
+                .iter()
+                .for_each(|obj| println!("        - {obj:?}"));
+        }
     }
 
     Ok(())
