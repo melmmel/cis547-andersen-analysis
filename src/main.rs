@@ -66,6 +66,24 @@ impl<'a> AbstrLoc<'a> {
     }
 }
 
+pub struct Privileges<'a> {
+    can_call: HashSet<&'a String>,
+    can_return: HashSet<&'a String>,
+    can_read: HashSet<&'a AbstrLoc<'a>>,
+    can_write: HashSet<&'a AbstrLoc<'a>>,
+}
+
+impl<'a> Privileges<'a> {
+    pub fn new() -> Privileges<'a> {
+        Privileges {
+            can_call: HashSet::new(),
+            can_return: HashSet::new(),
+            can_read: HashSet::new(),
+            can_write: HashSet::new(),
+        }
+    }
+}
+
 pub struct PointerAnalysis<'a> {
     pub module: &'a llvm_ir::Module,
     pub instructions: &'a Vec<(
@@ -566,6 +584,74 @@ impl<'a> PointerAnalysis<'a> {
 
         Ok(())
     }
+
+    pub fn build_protect_privileges(&self) -> ah::Result<HashMap<&'a String, Privileges<'a>>> {
+        let ptr_graph = &self.graph;
+        let mut privs = HashMap::new();
+        for (_, f, _, instr) in self.instructions {
+            match instr {
+                llvm_ir::Instruction::Call(call) => {
+                    if let Either::Right(callee) = &call.function {
+                        // gather all the functions that may be called at this call site;
+                        // we take into account the fact that calls can be indirect
+                        let functions_maybe_called = match callee {
+                            llvm_ir::Operand::ConstantOperand(const_operand) => {
+                                if let llvm_ir::Constant::GlobalReference { name, .. } =
+                                    const_operand.as_ref()
+                                {
+                                    let direct_callee = helpers::canonicalize_name(name);
+                                    Ok(vec![direct_callee])
+                                } else {
+                                    Err(ah::anyhow!("Uncaught case for a direct call"))
+                                }
+                            }
+                            llvm_ir::Operand::LocalOperand { name, .. } => {
+                                let fptr_name = helpers::canonicalize_name(name);
+                                let fptr_variable = Variable::LocalVariable(&f.name, fptr_name);
+                                if let Some(pts_to_set) = self.graph.get(&fptr_variable) {
+                                    let functions = pts_to_set
+                                        .iter()
+                                        .filter_map(|abstr_loc| {
+                                            if let AbstrLoc::Global(glob_id) = abstr_loc
+                                                && self.function_memory_objects.contains(abstr_loc)
+                                            {
+                                                Some(glob_id)
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .cloned()
+                                        .collect_vec();
+
+                                    Ok(functions)
+                                } else {
+                                    Ok(vec![])
+                                }
+                            }
+                            llvm_ir::Operand::MetadataOperand => {
+                                Err(ah::anyhow!("Call instruction invoked a MetadataOperand?"))
+                            }
+                        }?;
+
+                        for callee in functions_maybe_called {
+                            if let Either::Left(callee_name) = callee {
+                                privs
+                                    .entry(&f.name)
+                                    .or_insert(Privileges::new())
+                                    .can_call
+                                    .insert(callee_name);
+                            }
+                        }
+                    }
+                }
+                llvm_ir::Instruction::Load(ld) => {}
+                llvm_ir::Instruction::Store(st) => (),
+                _ => (),
+            }
+        }
+
+        Ok(privs)
+    }
 }
 
 fn main() -> ah::Result<()> {
@@ -628,14 +714,19 @@ fn main() -> ah::Result<()> {
         &global_memory_objects,
     );
     points_to_graph.build_graph()?;
-    println!("{points_to_graph:#?}");
+    // println!("{points_to_graph:#?}");
 
-    // let dummy_str = "dummy".to_string();
-    // let x = points_to_graph.graph.get(&&Variable::LocalVariable(
-    //     &dummy_str,
-    //     helpers::canonicalize_name(&llvm_ir::Name::Number(1)),
-    // ));
-    // println!("{x:#?}");
+    let privs = points_to_graph.build_protect_privileges()?;
+
+    for (f, privs) in privs {
+        println!("{f}");
+
+        println!("    can_call:");
+        privs
+            .can_call
+            .iter()
+            .for_each(|callee| println!("        - {callee}"))
+    }
 
     Ok(())
 }
