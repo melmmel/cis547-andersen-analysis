@@ -1,7 +1,8 @@
 mod helpers;
 mod pointer_analysis;
 mod stack_escape;
-use crate::pointer_analysis::*;
+mod memory_leak;
+use crate::{memory_leak::MemoryLeak, pointer_analysis::*};
 use crate::stack_escape::CallGraph;
 use anyhow as ah;
 use either::Either;
@@ -87,7 +88,7 @@ fn main() -> ah::Result<()> {
         call_graph.dump_graph();
         call_graph.flag_stack_escapes();
     } else if args[2] == "mem_leak" {
-        todo!()
+        MemoryLeak::new(&points_to_graph).flag_mem_leaks();
     }
 
     Ok(())

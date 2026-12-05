@@ -61,6 +61,7 @@ pub fn gather_all_global_refs<'a>(
                 llvm_ir::Constant::AggregateZero(..)
                 | llvm_ir::Constant::Int { .. }
                 | llvm_ir::Constant::Float { .. } => (),
+                llvm_ir::Constant::Null(_) => (),
                 _ => {
                     return Err(ah::anyhow!(
                         "Unhandled llvm_ir::Constant! Observed {mem_location:#?}"
@@ -111,6 +112,20 @@ pub fn is_malloc(call: &llvm_ir::instruction::Call) -> bool {
         && let llvm_ir::Constant::GlobalReference { name, .. } = const_operand.as_ref()
         && let llvm_ir::Name::Name(f_name) = name
         && f_name.as_str() == "malloc"
+    {
+        true
+    } else {
+        false
+    }
+}
+
+/// This function takes a Call object and indicates whether the call is a Malloc or not.
+pub fn is_free(call: &llvm_ir::instruction::Call) -> bool {
+    if let Either::Right(operand) = &call.function
+        && let llvm_ir::Operand::ConstantOperand(const_operand) = operand
+        && let llvm_ir::Constant::GlobalReference { name, .. } = const_operand.as_ref()
+        && let llvm_ir::Name::Name(f_name) = name
+        && f_name.as_str() == "free"
     {
         true
     } else {
