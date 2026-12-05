@@ -1,4 +1,5 @@
 #include<stdlib.h>
+#include<stdio.h>
 
 int* escape() {
     int x;
@@ -9,6 +10,7 @@ int* escape() {
 }
 
 int main() {
-    escape();
+    int * x = escape();
+    printf("%d\n", *x);
     return 0;
 }
