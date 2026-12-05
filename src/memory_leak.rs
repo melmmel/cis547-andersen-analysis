@@ -49,11 +49,22 @@ impl<'bleh> MemoryLeak<'bleh> {
             }
         }
 
-        println!("WARNING! There exists no path where the following heap allocations are freed:");
-        for obj in leaked_objects {
-            println!("    - {obj:?}");
+        let warnings = leaked_objects
+            .into_iter()
+            .map(|obj| format!("    - {obj:?}"))
+            .collect::<Vec<_>>();
+
+        if !warnings.is_empty() {
+            println!(
+                "WARNING! There exists no path where the following heap allocations are freed:"
+            );
+            for warning in warnings {
+                println!("{warning}");
+            }
+        } else {
+            println!("No memory leaks detected!");
         }
 
-        // println!("{all_maybe_freed_objects:#?}");
+      
     }
 }

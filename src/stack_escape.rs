@@ -68,7 +68,7 @@ impl<'a> CallGraph<'a> {
         }
     }
 
-    pub fn dump_graph(&self) {
+    pub fn _dump_graph(&self) {
         for (caller, callee_set) in &self.graph {
             println!("{caller}:");
             for callee in callee_set.iter() {
@@ -110,6 +110,7 @@ impl<'a> CallGraph<'a> {
     }
 
     pub fn flag_stack_escapes(&self) {
+        let mut escape_found = false;
         for (_, top_level_function, _, instruction) in self.ptr_analysis.instructions {
             if !matches!(
                 instruction,
@@ -155,12 +156,16 @@ impl<'a> CallGraph<'a> {
                     && self.is_call_graph_descendent(&top_level_function.name, stack_parent)
                     && top_level_function.name != **stack_parent
                 {
+                    escape_found |= true;
                     println!(
                         "Warning! Function \"{}\" may dereference a pointer to an escaped stack object from \"{}\"",
                         &top_level_function.name, stack_parent
                     );
                 }
             }
+        }
+        if !escape_found {
+            println!("No stack ecape found!");
         }
     }
 }

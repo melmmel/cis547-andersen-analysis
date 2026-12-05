@@ -1,24 +1,19 @@
 mod helpers;
+mod memory_leak;
 mod pointer_analysis;
 mod stack_escape;
-mod memory_leak;
-use crate::{memory_leak::MemoryLeak, pointer_analysis::*};
 use crate::stack_escape::CallGraph;
+use crate::{memory_leak::MemoryLeak, pointer_analysis::*};
 use anyhow as ah;
 use either::Either;
 use itertools::Itertools;
-use std::{collections::HashMap, todo, unreachable};
+use std::{collections::HashMap, unreachable};
 
 fn main() -> ah::Result<()> {
     // get file & parse llvm module object from .ll or .bc file
     let args = std::env::args().collect_vec();
-    if args.len() != 3 {
-        return Err(ah::anyhow!(
-            "usage: cargo run -- <.ll|.bc filename> <dump|stack_escape|mem_leak>"
-        ));
-    }
-
-    let inputs_ok = (args[1].ends_with(".bc") || args[1].ends_with(".ll"))
+    let inputs_ok = (args.len() == 3)
+        && (args[1].ends_with(".bc") || args[1].ends_with(".ll"))
         && (args[2] == "dump" || args[2] == "stack_escape" || args[2] == "mem_leak");
     if !inputs_ok {
         return Err(ah::anyhow!(
@@ -85,7 +80,6 @@ fn main() -> ah::Result<()> {
     } else if args[2] == "stack_escape" {
         let mut call_graph = CallGraph::new(&points_to_graph);
         call_graph.build_graph();
-        call_graph.dump_graph();
         call_graph.flag_stack_escapes();
     } else if args[2] == "mem_leak" {
         MemoryLeak::new(&points_to_graph).flag_mem_leaks();
