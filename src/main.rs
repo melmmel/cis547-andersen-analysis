@@ -14,10 +14,14 @@ fn main() -> ah::Result<()> {
     let args = std::env::args().collect_vec();
     let inputs_ok = (args.len() == 3)
         && (args[1].ends_with(".bc") || args[1].ends_with(".ll"))
-        && (args[2] == "dump" || args[2] == "stack_escape" || args[2] == "mem_leak");
+        && (args[2] == "raw_dump"
+            || args[2] == "stack_escape"
+            || args[2] == "mem_leak"
+            || args[2] == "call_graph"
+            || args[2] == "ablation");
     if !inputs_ok {
         return Err(ah::anyhow!(
-            "usage: cargo run -- <.ll|.bc filename> <dump|stack_escape|mem_leak>"
+            "usage: cargo run -- <.ll|.bc filename> <raw_dump|stack_escape|mem_leak|call_graph|ablation>"
         ));
     }
 
@@ -73,9 +77,9 @@ fn main() -> ah::Result<()> {
         &function_decl_memory_objects,
         &global_memory_objects,
     );
-    points_to_graph.build_graph()?;
 
-    if args[2] == "dump" {
+    points_to_graph.build_graph(false, false)?;
+    if args[2] == "raw_dump" {
         println!("{points_to_graph:#?}");
     } else if args[2] == "stack_escape" {
         let mut call_graph = CallGraph::new(&points_to_graph);
@@ -83,6 +87,94 @@ fn main() -> ah::Result<()> {
         call_graph.flag_stack_escapes();
     } else if args[2] == "mem_leak" {
         MemoryLeak::new(&points_to_graph).flag_mem_leaks();
+    } else if args[2] == "call_graph" {
+        let mut graph = CallGraph::new(&points_to_graph);
+        graph.build_graph();
+        graph.dump_graph();
+    } else if args[2] == "ablation" {
+        let mut points_to_graph_no_return_constraint = PointerAnalysis::new(
+            &module,
+            &instructions,
+            &dynamic_memory_objects,
+            &function_memory_objects,
+            &function_decl_memory_objects,
+            &global_memory_objects,
+        );
+        points_to_graph_no_return_constraint.build_graph(true, false)?;
+
+        let mut points_to_graph_no_call_constraint = PointerAnalysis::new(
+            &module,
+            &instructions,
+            &dynamic_memory_objects,
+            &function_memory_objects,
+            &function_decl_memory_objects,
+            &global_memory_objects,
+        );
+        points_to_graph_no_call_constraint.build_graph(false, true)?;
+
+        let mut points_to_graph_neither_constraint = PointerAnalysis::new(
+            &module,
+            &instructions,
+            &dynamic_memory_objects,
+            &function_memory_objects,
+            &function_decl_memory_objects,
+            &global_memory_objects,
+        );
+        points_to_graph_neither_constraint.build_graph(true, true)?;
+
+        let mut study = HashMap::new();
+        for (var, pts_to_set) in &points_to_graph.graph {
+            let sound_size = pts_to_set.len();
+            let unsound_size_no_ret = points_to_graph_no_return_constraint
+                .graph
+                .get(var)
+                .map(|s| s.len())
+                .unwrap_or(0);
+
+            let unsound_size_no_call = points_to_graph_no_call_constraint
+                .graph
+                .get(var)
+                .map(|s| s.len())
+                .unwrap_or(0);
+
+            let unsound_size_neither = points_to_graph_neither_constraint
+                .graph
+                .get(var)
+                .map(|s| s.len())
+                .unwrap_or(0);
+
+            study.entry(var).or_insert((
+                sound_size as f64,
+                unsound_size_no_ret as f64,
+                unsound_size_no_call as f64,
+                unsound_size_neither as f64,
+            ));
+        }
+
+        let mut num_elts = 0;
+        let mut avg_difference = (0_f64, 0_f64, 0_f64);
+        for (og, no_ret, no_call, neither) in study.values() {
+            assert!(og >= no_ret && og >= no_call && og >= neither);
+            if *og > 0_f64 {
+                avg_difference.0 += (og - no_ret) / og;
+                avg_difference.1 += (og - no_call) / og;
+                avg_difference.2 += (og - neither) / og;
+                num_elts += 1;
+            }
+        }
+
+        println!(
+            "Removing Ret constraints, avg decrease in points-to set: {}%",
+            (avg_difference.0 / (num_elts as f64)) * 100_f64
+        );
+        println!(
+            "Removing Call constraints, avg decrease in points-to set: {}%",
+            avg_difference.1 / (num_elts as f64)* 100_f64
+        );
+        println!(
+            "Removing Both constraints, avg decrease in points-to set: {}%",
+            avg_difference.2 / (num_elts as f64)* 100_f64
+        );
     }
 
     Ok(())
