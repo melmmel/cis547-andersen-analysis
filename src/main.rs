@@ -1,3 +1,4 @@
+mod export;
 mod helpers;
 mod memory_leak;
 mod pointer_analysis;
@@ -12,12 +13,14 @@ use std::{collections::HashMap, unreachable};
 fn main() -> ah::Result<()> {
     // get file & parse llvm module object from .ll or .bc file
     let args = std::env::args().collect_vec();
-    let inputs_ok = (args.len() == 3)
+    let inputs_ok = (args.len() >= 3)
         && (args[1].ends_with(".bc") || args[1].ends_with(".ll"))
-        && (args[2] == "dump" || args[2] == "stack_escape" || args[2] == "mem_leak");
+        && ((args.len() == 3
+            && (args[2] == "dump" || args[2] == "stack_escape" || args[2] == "mem_leak"))
+            || (args.len() == 4 && args[2] == "json"));
     if !inputs_ok {
         return Err(ah::anyhow!(
-            "usage: cargo run -- <.ll|.bc filename> <dump|stack_escape|mem_leak>"
+            "usage: cargo run -- <.ll|.bc filename> <dump|stack_escape|mem_leak>\n       cargo run -- <.ll|.bc filename> json <output file>"
         ));
     }
 
@@ -83,6 +86,11 @@ fn main() -> ah::Result<()> {
         call_graph.flag_stack_escapes();
     } else if args[2] == "mem_leak" {
         MemoryLeak::new(&points_to_graph).flag_mem_leaks();
+    } else if args[2] == "json" {
+        std::fs::write(
+            &args[3],
+            serde_json::to_string_pretty(&points_to_graph.to_json())?,
+        )?;
     }
 
     Ok(())
