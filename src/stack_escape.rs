@@ -68,11 +68,15 @@ impl<'a> CallGraph<'a> {
         }
     }
 
-    pub fn _dump_graph(&self) {
+    pub fn dump_graph(&self) {
         for (caller, callee_set) in &self.graph {
-            println!("{caller}:");
-            for callee in callee_set.iter() {
-                println!("    - {callee}")
+            if callee_set.is_empty() {
+                println!("{caller}: NONE FOUND")
+            } else {
+                println!("{caller}:");
+                for callee in callee_set.iter() {
+                    println!("    - {callee}")
+                }
             }
         }
     }
@@ -131,7 +135,7 @@ impl<'a> CallGraph<'a> {
                     {
                         operand_var_pts_to_set
                     } else {
-                        vec![]
+                        Vec::new()
                     }
                 }
                 llvm_ir::Instruction::Store(store) => {
@@ -145,7 +149,7 @@ impl<'a> CallGraph<'a> {
                     {
                         operand_var_pts_to_set
                     } else {
-                        vec![]
+                        Vec::new()
                     }
                 }
                 _ => unreachable!(),

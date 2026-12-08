@@ -212,105 +212,108 @@ impl<'a> PointerAnalysis<'a> {
         Ok(())
     }
 
-    pub fn build_graph(&mut self) -> ah::Result<()> {
+    pub fn build_graph(&mut self, ablate_return: bool, ablate_call : bool) -> ah::Result<()> {
         self.initialize_map_with_globals()?;
         loop {
             let mut changed = false;
             for (idx, f, bb, instr) in self.instructions {
-                // on the first instruction in this basic block, deal with returns of pointers
-                if let llvm_ir::Terminator::Ret(ret) = &bb.term
-                    && matches!(f.return_type.as_ref(), llvm_ir::Type::PointerType { .. })
-                {
-                    let return_operand = ret.return_operand.as_ref().unwrap();
-                    let calls_to_this_callee = self
-                        .instructions
-                        .iter()
-                        .filter_map(|(_, maybe_caller, _, maybe_call)| {
-                            let llvm_ir::Instruction::Call(call) = maybe_call else {
-                                return None;
-                            };
+                if !ablate_return {
+                    // on the first instruction in this basic block, deal with returns of pointers
+                    if let llvm_ir::Terminator::Ret(ret) = &bb.term
+                        && matches!(f.return_type.as_ref(), llvm_ir::Type::PointerType { .. })
+                    {
+                        let return_operand = ret.return_operand.as_ref().unwrap();
+                        let calls_to_this_callee = self
+                            .instructions
+                            .iter()
+                            .filter_map(|(_, maybe_caller, _, maybe_call)| {
+                                let llvm_ir::Instruction::Call(call) = maybe_call else {
+                                    return None;
+                                };
 
-                            let Either::Right(function) = &call.function else {
-                                return None;
-                            };
+                                let Either::Right(function) = &call.function else {
+                                    return None;
+                                };
 
-                            // gather all functions that may be called at this point
-                            let functions_maybe_called = match function {
-                                llvm_ir::Operand::ConstantOperand(const_operand) => {
-                                    if let llvm_ir::Constant::GlobalReference { name, .. } =
-                                        const_operand.as_ref()
-                                    {
-                                        let direct_callee = helpers::canonicalize_name(name);
-                                        Ok(vec![direct_callee])
-                                    } else {
-                                        Err(ah::anyhow!("Uncaught case for a direct call"))
+                                // gather all functions that may be called at this point
+                                let functions_maybe_called = match function {
+                                    llvm_ir::Operand::ConstantOperand(const_operand) => {
+                                        if let llvm_ir::Constant::GlobalReference { name, .. } =
+                                            const_operand.as_ref()
+                                        {
+                                            let direct_callee = helpers::canonicalize_name(name);
+                                            Ok(vec![direct_callee])
+                                        } else {
+                                            Err(ah::anyhow!("Uncaught case for a direct call"))
+                                        }
                                     }
-                                }
-                                llvm_ir::Operand::LocalOperand { name, .. } => {
-                                    let fptr_name = helpers::canonicalize_name(name);
-                                    let fptr_variable =
-                                        Variable::LocalVariable(&maybe_caller.name, fptr_name);
-                                    if let Some(pts_to_set) = self.graph.get(&fptr_variable) {
-                                        let functions = pts_to_set
-                                            .iter()
-                                            .filter_map(|abstr_loc| {
-                                                if let AbstrLoc::Global(glob_id) = abstr_loc
-                                                    && self.functions.contains(abstr_loc)
-                                                {
-                                                    Some(glob_id)
-                                                } else {
-                                                    None
-                                                }
-                                            })
-                                            .cloned()
-                                            .collect_vec();
+                                    llvm_ir::Operand::LocalOperand { name, .. } => {
+                                        let fptr_name = helpers::canonicalize_name(name);
+                                        let fptr_variable =
+                                            Variable::LocalVariable(&maybe_caller.name, fptr_name);
+                                        if let Some(pts_to_set) = self.graph.get(&fptr_variable) {
+                                            let functions = pts_to_set
+                                                .iter()
+                                                .filter_map(|abstr_loc| {
+                                                    if let AbstrLoc::Global(glob_id) = abstr_loc
+                                                        && self.functions.contains(abstr_loc)
+                                                    {
+                                                        Some(glob_id)
+                                                    } else {
+                                                        None
+                                                    }
+                                                })
+                                                .cloned()
+                                                .collect_vec();
 
-                                        Ok(functions)
-                                    } else {
-                                        Ok(vec![])
+                                            Ok(functions)
+                                        } else {
+                                            Ok(vec![])
+                                        }
                                     }
+                                    llvm_ir::Operand::MetadataOperand => Err(ah::anyhow!(
+                                        "Call instruction invoked a MetadataOperand?"
+                                    )),
                                 }
-                                llvm_ir::Operand::MetadataOperand => {
-                                    Err(ah::anyhow!("Call instruction invoked a MetadataOperand?"))
+                                .unwrap();
+
+                                // this call instruction may call the function we're returning from
+                                let return_edge_exists =
+                                    functions_maybe_called.iter().any(|function_maybe_called| {
+                                        if let Either::Left(function_maybe_called_name) =
+                                            function_maybe_called
+                                        {
+                                            *function_maybe_called_name == &f.name
+                                        } else {
+                                            false
+                                        }
+                                    });
+
+                                if return_edge_exists {
+                                    Some((call, maybe_caller))
+                                } else {
+                                    None
                                 }
+                            })
+                            .collect_vec();
+
+                        for (call_instr, caller) in calls_to_this_callee {
+                            if let Some(operand_var) =
+                                helpers::variable_from_operand(return_operand, f)
+                                && let Some(operand_var_pts_to_set) = self
+                                    .graph
+                                    .get(&operand_var)
+                                    .map(|s| s.iter().cloned().collect_vec())
+                            {
+                                let Some(dest) = &call_instr.dest else {
+                                    continue;
+                                };
+                                let dest_pts_to_set = self.query_local_mut(caller, dest);
+                                let orig_len = dest_pts_to_set.len();
+                                dest_pts_to_set.extend(operand_var_pts_to_set);
+                                let new_len = dest_pts_to_set.len();
+                                changed |= new_len > orig_len
                             }
-                            .unwrap();
-
-                            // this call instruction may call the function we're returning from
-                            let return_edge_exists =
-                                functions_maybe_called.iter().any(|function_maybe_called| {
-                                    if let Either::Left(function_maybe_called_name) =
-                                        function_maybe_called
-                                    {
-                                        *function_maybe_called_name == &f.name
-                                    } else {
-                                        false
-                                    }
-                                });
-
-                            if return_edge_exists {
-                                Some((call, maybe_caller))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect_vec();
-
-                    for (call_instr, caller) in calls_to_this_callee {
-                        if let Some(operand_var) = helpers::variable_from_operand(return_operand, f)
-                            && let Some(operand_var_pts_to_set) = self
-                                .graph
-                                .get(&operand_var)
-                                .map(|s| s.iter().cloned().collect_vec())
-                        {
-                            let Some(dest) = &call_instr.dest else {
-                                continue;
-                            };
-                            let dest_pts_to_set = self.query_local_mut(caller, dest);
-                            let orig_len = dest_pts_to_set.len();
-                            dest_pts_to_set.extend(operand_var_pts_to_set);
-                            let new_len = dest_pts_to_set.len();
-                            changed |= new_len > orig_len
                         }
                     }
                 }
@@ -488,7 +491,9 @@ impl<'a> PointerAnalysis<'a> {
                             continue;
                         }
 
-                        if let Either::Right(function) = &call.function {
+                        if let Either::Right(function) = &call.function
+                            && !ablate_call
+                        {
                             // gather all the functions that may be called at this call site;
                             // we take into account the fact that calls can be indirect
                             let functions_maybe_called = match function {
@@ -527,6 +532,7 @@ impl<'a> PointerAnalysis<'a> {
                                         Ok(vec![])
                                     }
                                 }
+
                                 llvm_ir::Operand::MetadataOperand => {
                                     Err(ah::anyhow!("Call instruction invoked a MetadataOperand?"))
                                 }
